@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>API キー ローテーション トラッカー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  .pulse-red { animation: pulseRed 1.5s infinite; }
+  @keyframes pulseRed { 0%,100%{opacity:1} 50%{opacity:0.6} }
+</style>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen">
+<div class="max-w-4xl mx-auto px-4 py-8">
+  <header class="mb-8">
+    <h1 class="text-3xl font-bold text-indigo-400 flex items-center gap-3">
+      <span role="img" aria-label="鍵">🔑</span> API キー ローテーション トラッカー
+    </h1>
+    <p class="text-gray-400 mt-1">APIキーの有効期限を管理し、ローテーション漏れを防止します</p>
+  </header>
+
+  <!-- 追加フォーム -->
+  <section class="bg-gray-900 rounded-2xl p-6 mb-8 border border-gray-800" aria-label="新しいAPIキーを登録">
+    <h2 class="text-lg font-semibold text-gray-200 mb-4">新しいAPIキーを登録</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <div>
+        <label for="serviceName" class="block text-sm text-gray-400 mb-1">サービス名 <span class="text-red-400">*</span></label>
+        <input id="serviceName" type="text" placeholder="例: OpenAI, GitHub, AWS" aria-required="true"
+          class="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-gray-600">
+      </div>
+      <div>
+        <label for="keyHint" class="block text-sm text-gray-400 mb-1">キーヒント（末尾4文字など）</label>
+        <input id="keyHint" type="text" placeholder="例: ...a1b2" maxlength="20"
+          class="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-gray-600">
+      </div>
+      <div>
+        <label for="createdAt" class="block text-sm text-gray-400 mb-1">作成日 <span class="text-red-400">*</span></label>
+        <input id="createdAt" type="date" aria-required="true"
+          class="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+      </div>
+      <div>
+        <label for="rotateDays" class="block text-sm text-gray-400 mb-1">ローテーション周期（日数） <span class="text-red-400">*</span></label>
+        <select id="rotateDays" aria-required="true"
+          class="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+          <option value="30">30日（毎月）</option>
+          <option value="60">60日</option>
+          <option value="90" selected>90日（推奨）</option>
+          <option value="180">180日</option>
+          <option value="365">365日（1年）</option>
+          <option value="custom">カスタム...</option>
+        </select>
+      </div>
+      <div id="customDaysWrap" class="hidden">
+        <label for="customDays" class="block text-sm text-gray-400 mb-1">カスタム日数</label>
+        <input id="customDays" type="number" min="1" max="3650" placeholder="日数を入力"
+          class="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-gray-600">
+      </div>
+      <div>
+        <label for="guideUrl" class="block text-sm text-gray-400 mb-1">ガイドライン URL（任意）</label>
+        <input id="guideUrl" type="url" placeholder="https://..."
+          class="w-full bg-gray-800 border border-gray-700 rounded-lg px-3 py-2 text-gray-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 placeholder-gray-600">
+      </div>
+    </div>
+    <div id="formError" class="text-red-400 text-sm mt-3 hidden" role="alert"></div>
+    <button onclick="addKey()" class="mt-4 bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-6 py-2 rounded-lg transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-400">
+      追加する
+    </button>
+  </section>
+
+  <!-- ソート・フィルター -->
+  <div class="flex flex-wrap gap-3 mb-4 items-center">
+    <label class="text-gray-400 text-sm">並べ替え:</label>
+    <select id="sortSelect" onchange="renderList()" aria-label="並べ替え順"
+      class="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1 text-sm text-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+      <option value="dueAsc">次回期限（近い順）</option>
+      <option value="dueDesc">次回期限（遠い順）</option>
+      <option value="service">サービス名</option>
+      <option value="created">作成日（新しい順）</option>
+    </select>
+    <label class="text-gray-400 text-sm ml-4">フィルター:</label>
+    <select id="filterSelect" onchange="renderList()" aria-label="フィルター"
+      class="bg-gray-800 border border-gray-700 rounded-lg px-3 py-1 text-sm text-gray-200 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+      <option value="all">全て</option>
+      <option value="expired">期限切れ</option>
+      <option value="warning">警告（7日以内）</option>
+      <option value="ok">問題なし</option>
+    </select>
+    <span id="countBadge" class="ml-auto text-gray-500 text-sm"></span>
+  </div>
+
+  <!-- キー一覧 -->
+  <div id="keyList" role="list" aria-label="APIキー一覧"></div>
+
+  <!-- 空状態 -->
+  <div id="emptyState" class="hidden text-center py-16 text-gray-600">
+    <div class="text-6xl mb-4" role="img" aria-label="鍵のアイコン">🔐</div>
+    <p class="text-lg">APIキーがまだ登録されていません</p>
+    <p class="text-sm mt-1">上のフォームから追加してください</p>
+  </div>
+</div>
+
+<script>
+const STORAGE_KEY = 'api_rotation_keys';
+let keys = [];
+
+function load() {
+  try { keys = JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; } catch { keys = []; }
+}
+function save() {
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(keys));
+}
+
+function getDaysUntilDue(key) {
+  const created = new Date(key.createdAt);
+  const due = new Date(created);
+  due.setDate(due.getDate() + key.rotateDays);
+  const today = new Date();
+  today.setHours(0,0,0,0);
+  return Math.ceil((due - today) / 86400000);
+}
+
+function getStatus(daysLeft) {
+  if (daysLeft < 0) return 'expired';
+  if (daysLeft <= 7) return 'warning';
+  return 'ok';
+}
+
+function statusBadge(daysLeft) {
+  const st = getStatus(daysLeft);
+  if (st === 'expired') return '<span class="inline-flex items-center gap-1 bg-red-900/60 text-red-300 text-xs font-semibold px-2 py-0.5 rounded-full border border-red-700">期限切れ</span>';
+  if (st === 'warning') return '<span class="inline-flex items-center gap-1 bg-yellow-900/60 text-yellow-300 text-xs font-semibold px-2 py-0.5 rounded-full border border-yellow-700">⚠ 期限近い</span>';
+  return '<span class="inline-flex items-center gap-1 bg-green-900/60 text-green-300 text-xs font-semibold px-2 py-0.5 rounded-full border border-green-700">正常</span>';
+}
+
+function formatDate(dateStr) {
+  const d = new Date(dateStr);
+  return `${d.getFullYear()}/${String(d.getMonth()+1).padStart(2,'0')}/${String(d.getDate()).padStart(2,'0')}`;
+}
+
+function getDueDate(key) {
+  const d = new Date(key.createdAt);
+  d.setDate(d.getDate() + key.rotateDays);
+  return d.toISOString().slice(0,10);
+}
+
+function addKey() {
+  const svc = document.getElementById('serviceName').value.trim();
+  const hint = document.getElementById('keyHint').value.trim();
+  const created = document.getElementById('createdAt').value;
+  const rotSel = document.getElementById('rotateDays').value;
+  const customDays = document.getElementById('customDays').value;
+  const guide = document.getElementById('guideUrl').value.trim();
+  const errEl = document.getElementById('formError');
+
+  let days = rotSel === 'custom' ? parseInt(customDays) : parseInt(rotSel);
+
+  errEl.classList.add('hidden');
+  if (!svc) { errEl.textContent='サービス名を入力してください'; errEl.classList.remove('hidden'); return; }
+  if (!created) { errEl.textContent='作成日を入力してください'; errEl.classList.remove('hidden'); return; }
+  if (isNaN(days)||days<1) { errEl.textContent='有効な日数を入力してください'; errEl.classList.remove('hidden'); return; }
+
+  keys.push({ id: Date.now().toString(), service: svc, hint, createdAt: created, rotateDays: days, guide, rotated: false });
+  save();
+  renderList();
+  // reset
+  document.getElementById('serviceName').value='';
+  document.getElementById('keyHint').value='';
+  document.getElementById('createdAt').value='';
+  document.getElementById('rotateDays').value='90';
+  document.getElementById('customDays').value='';
+  document.getElementById('guideUrl').value='';
+  document.getElementById('customDaysWrap').classList.add('hidden');
+}
+
+document.getElementById('rotateDays').addEventListener('change', function() {
+  document.getElementById('customDaysWrap').classList.toggle('hidden', this.value !== 'custom');
+});
+
+function markRotated(id) {
+  const k = keys.find(k=>k.id===id);
+  if (!k) return;
+  const today = new Date().toISOString().slice(0,10);
+  k.createdAt = today;
+  k.rotated = true;
+  save(); renderList();
+}
+
+function deleteKey(id) {
+  if (!confirm('このAPIキーを削除しますか？')) return;
+  keys = keys.filter(k=>k.id!==id);
+  save(); renderList();
+}
+
+function renderList() {
+  const sort = document.getElementById('sortSelect').value;
+  const filter = document.getElementById('filterSelect').value;
+  let list = keys.map(k => ({...k, daysLeft: getDaysUntilDue(k), status: getStatus(getDaysUntilDue(k))}));
+
+  if (filter !== 'all') list = list.filter(k => k.status === filter);
+
+  if (sort === 'dueAsc') list.sort((a,b) => a.daysLeft - b.daysLeft);
+  else if (sort === 'dueDesc') list.sort((a,b) => b.daysLeft - a.daysLeft);
+  else if (sort === 'service') list.sort((a,b) => a.service.localeCompare(b.service));
+  else if (sort === 'created') list.sort((a,b) => b.createdAt.localeCompare(a.createdAt));
+
+  const container = document.getElementById('keyList');
+  const empty = document.getElementById('emptyState');
+  document.getElementById('countBadge').textContent = `${list.length} 件表示`;
+
+  if (keys.length === 0) { container.innerHTML=''; empty.classList.remove('hidden'); return; }
+  empty.classList.add('hidden');
+
+  container.innerHTML = list.map(k => {
+    const due = getDueDate(k);
+    const isExpired = k.status === 'expired';
+    const isWarn = k.status === 'warning';
+    const border = isExpired ? 'border-red-700' : isWarn ? 'border-yellow-600' : 'border-gray-700';
+    const bg = isExpired ? 'bg-red-950/30' : isWarn ? 'bg-yellow-950/20' : 'bg-gray-900';
+    const daysText = k.daysLeft < 0 ? `${Math.abs(k.daysLeft)}日超過` : k.daysLeft === 0 ? '本日期限' : `あと ${k.daysLeft} 日`;
+    return `
+    <article role="listitem" class="${bg} border ${border} rounded-xl p-4 mb-3 ${isExpired?'pulse-red':''}">
+      <div class="flex flex-wrap items-start justify-between gap-2">
+        <div class="flex items-center gap-3 min-w-0">
+          <div class="text-2xl" role="img" aria-label="サービスアイコン">🔑</div>
+          <div class="min-w-0">
+            <div class="font-semibold text-gray-100 flex items-center gap-2 flex-wrap">
+              ${escHtml(k.service)}
+              ${statusBadge(k.daysLeft)}
+            </div>
+            <div class="text-xs text-gray-500 mt-0.5">${k.hint ? 'キーヒント: ' + escHtml(k.hint) : '（ヒントなし）'}</div>
+          </div>
+        </div>
+        <div class="flex gap-2 flex-shrink-0">
+          ${k.guide ? `<a href="${escHtml(k.guide)}" target="_blank" rel="noopener noreferrer" class="text-xs bg-gray-800 hover:bg-gray-700 text-indigo-300 px-2 py-1 rounded-lg border border-gray-700 focus:outline-none focus:ring-2 focus:ring-indigo-500" aria-label="ガイドラインを開く">📋 ガイド</a>` : ''}
+          <button onclick="markRotated('${k.id}')" class="text-xs bg-green-900/50 hover:bg-green-800 text-green-300 px-2 py-1 rounded-lg border border-green-700 focus:outline-none focus:ring-2 focus:ring-green-400 transition-colors" aria-label="${escHtml(k.service)}をローテーション済みにする">
+            ✅ ローテ済
+          </button>
+          <button onclick="deleteKey('${k.id}')" class="text-xs bg-gray-800 hover:bg-red-900/50 text-gray-400 hover:text-red-300 px-2 py-1 rounded-lg border border-gray-700 hover:border-red-700 focus:outline-none focus:ring-2 focus:ring-red-500 transition-colors" aria-label="${escHtml(k.service)}を削除">
+            🗑
+          </button>
+        </div>
+      </div>
+      <div class="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
+        <div class="bg-gray-800/60 rounded-lg px-3 py-2">
+          <div class="text-gray-500 text-xs">作成日</div>
+          <div class="text-gray-200 font-mono">${formatDate(k.createdAt)}</div>
+        </div>
+        <div class="bg-gray-800/60 rounded-lg px-3 py-2">
+          <div class="text-gray-500 text-xs">次回期限</div>
+          <div class="font-mono ${isExpired?'text-red-400':isWarn?'text-yellow-400':'text-gray-200'}">${formatDate(due)}</div>
+        </div>
+        <div class="bg-gray-800/60 rounded-lg px-3 py-2">
+          <div class="text-gray-500 text-xs">周期</div>
+          <div class="text-gray-200">${k.rotateDays}日</div>
+        </div>
+        <div class="bg-gray-800/60 rounded-lg px-3 py-2">
+          <div class="text-gray-500 text-xs">残り</div>
+          <div class="font-semibold ${isExpired?'text-red-400':isWarn?'text-yellow-400':'text-green-400'}">${daysText}</div>
+        </div>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Set default date to today
+document.getElementById('createdAt').value = new Date().toISOString().slice(0,10);
+
+load();
+renderList();
+</script>
+</body>
+</html>
